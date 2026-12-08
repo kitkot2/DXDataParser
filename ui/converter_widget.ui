@@ -1,0 +1,212 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ConverterWidget</class>
+ <widget class="QWidget" name="ConverterWidget">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>600</width>
+    <height>400</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>DXDataParser</string>
+  </property>
+  <property name="acceptDrops">
+   <bool>true</bool>
+  </property>
+  <layout class="QVBoxLayout" name="mainLayout" stretch="1,0,0,0,0,0">
+   <property name="leftMargin"><number>16</number></property>
+   <property name="topMargin"><number>16</number></property>
+   <property name="rightMargin"><number>16</number></property>
+   <property name="bottomMargin"><number>16</number></property>
+   <item>
+    <widget class="QStackedWidget" name="inputsStack">
+     <property name="minimumSize">
+      <size>
+       <width>0</width>
+       <height>120</height>
+      </size>
+     </property>
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="emptyInputsPage">
+      <layout class="QVBoxLayout" name="emptyInputsPageLayout">
+       <property name="leftMargin"><number>0</number></property>
+       <property name="topMargin"><number>0</number></property>
+       <property name="rightMargin"><number>0</number></property>
+       <property name="bottomMargin"><number>0</number></property>
+       <item>
+        <widget class="QFrame" name="dropFrame">
+         <property name="frameShape"><enum>QFrame::StyledPanel</enum></property>
+         <property name="frameShadow"><enum>QFrame::Plain</enum></property>
+         <layout class="QVBoxLayout" name="dropLayout">
+          <item>
+           <widget class="QLabel" name="dropHintLabel">
+            <property name="text">
+             <string>Drop files or folders here</string>
+            </property>
+            <property name="alignment"><set>Qt::AlignCenter</set></property>
+            <property name="wordWrap"><bool>true</bool></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="inputsPage">
+      <layout class="QVBoxLayout" name="inputsPageLayout">
+       <property name="leftMargin"><number>0</number></property>
+       <property name="topMargin"><number>0</number></property>
+       <property name="rightMargin"><number>0</number></property>
+       <property name="bottomMargin"><number>0</number></property>
+       <item>
+        <widget class="QListWidget" name="inputsList">
+         <property name="accessibleName"><string>Input files and folders</string></property>
+         <property name="selectionMode">
+          <enum>QAbstractItemView::ExtendedSelection</enum>
+         </property>
+         <property name="alternatingRowColors"><bool>true</bool></property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="inputActionsLayout">
+     <item>
+      <widget class="QPushButton" name="addFilesButton">
+       <property name="text"><string>Add files…</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="addFolderButton">
+       <property name="text"><string>Add folder…</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="inputActionsSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Expanding</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="removeInputsButton">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>Remove selected</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="outputLayout">
+     <item>
+      <widget class="QLabel" name="outputPathLabel">
+       <property name="text"><string>Output folder</string></property>
+       <property name="buddy"><cstring>outputPathEdit</cstring></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="outputPathEdit">
+       <property name="accessibleName"><string>Output folder</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="chooseOutputButton">
+       <property name="text"><string>Browse…</string></property>
+       <property name="accessibleName"><string>Choose output folder</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="optionsLayout">
+     <item>
+      <widget class="QCheckBox" name="includeTimeCheckBox">
+       <property name="text"><string>Include retention time</string></property>
+       <property name="toolTip"><string>Add retention time in minutes to the CSV as rt_min.</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="optionsSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Expanding</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="advancedOptionsButton">
+       <property name="text"><string>Advanced options</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QVBoxLayout" name="statusLayout">
+     <item>
+      <widget class="QLabel" name="statusLabel">
+       <property name="text"><string>Waiting to start</string></property>
+       <property name="wordWrap"><bool>true</bool></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QProgressBar" name="progressBar">
+       <property name="accessibleName"><string>Conversion progress</string></property>
+       <property name="value"><number>0</number></property>
+       <property name="textVisible"><bool>false</bool></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="runActionsLayout">
+     <item>
+      <widget class="QPushButton" name="openOutputButton">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>Open output folder</string></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="runActionsSpacer">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Expanding</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="cancelButton">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>Cancel</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="convertButton">
+       <property name="enabled"><bool>false</bool></property>
+       <property name="text"><string>Convert</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>inputsList</tabstop>
+  <tabstop>addFilesButton</tabstop>
+  <tabstop>addFolderButton</tabstop>
+  <tabstop>removeInputsButton</tabstop>
+  <tabstop>outputPathEdit</tabstop>
+  <tabstop>chooseOutputButton</tabstop>
+  <tabstop>includeTimeCheckBox</tabstop>
+  <tabstop>advancedOptionsButton</tabstop>
+  <tabstop>openOutputButton</tabstop>
+  <tabstop>cancelButton</tabstop>
+  <tabstop>convertButton</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>

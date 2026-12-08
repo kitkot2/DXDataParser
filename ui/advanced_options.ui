@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>AdvancedOptions</class>
+ <widget class="QFrame" name="AdvancedOptions">
+  <property name="windowTitle"><string>Advanced options</string></property>
+  <property name="accessibleName"><string>Advanced options</string></property>
+  <property name="frameShape"><enum>QFrame::StyledPanel</enum></property>
+  <property name="frameShadow"><enum>QFrame::Plain</enum></property>
+  <layout class="QFormLayout" name="advancedOptionsLayout">
+   <property name="leftMargin"><number>12</number></property>
+   <property name="topMargin"><number>12</number></property>
+   <property name="rightMargin"><number>12</number></property>
+   <property name="bottomMargin"><number>12</number></property>
+   <property name="fieldGrowthPolicy"><enum>QFormLayout::AllNonFixedFieldsGrow</enum></property>
+   <item row="0" column="0">
+    <widget class="QLabel" name="metadataFormatLabel">
+     <property name="text"><string>Metadata reports</string></property>
+     <property name="buddy"><cstring>metadataFormatCombo</cstring></property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QComboBox" name="metadataFormatCombo">
+     <item><property name="text"><string>JSON and TXT</string></property></item>
+     <item><property name="text"><string>JSON only</string></property></item>
+     <item><property name="text"><string>TXT only</string></property></item>
+    </widget>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="archiveModeLabel">
+     <property name="text"><string>DX contents</string></property>
+     <property name="buddy"><cstring>archiveModeCombo</cstring></property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="QComboBox" name="archiveModeCombo">
+     <item><property name="text"><string>Signals and metadata</string></property></item>
+     <item><property name="text"><string>Include auxiliary files</string></property></item>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <tabstops>
+  <tabstop>metadataFormatCombo</tabstop>
+  <tabstop>archiveModeCombo</tabstop>
+ </tabstops>
+ <resources/>
+ <connections/>
+</ui>

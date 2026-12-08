@@ -1,439 +1,311 @@
-import xml.etree.ElementTree as ET
-import os
-from datetime import datetime
+"""Extract Agilent metadata and render it as JSON or plain text."""
+
+import json
+import math
 import re
-import base64
-import gzip
-import io
-import html
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import BinaryIO
 
-def clean_invalid_xml_chars(xml_str):
-    """Удаление недопустимых символов из XML-строки"""
-    return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', '', xml_str)
+from scml_to_xml import expand_scml
 
-def decode_xml_content(content_type, content_text):
-    """Декодирование содержимого XmlContent в зависимости от типа"""
-    if not content_text:
-        return content_text
-        
-    if content_type == "GZipCompressedBase64Xml":
-        try:
-            decoded = base64.b64decode(content_text)
-            with gzip.GzipFile(fileobj=io.BytesIO(decoded)) as f:
-                uncompressed = f.read()
-            return uncompressed.decode('utf-8')
-        except:
-            return html.unescape(content_text)
-    
-    return html.unescape(content_text)
 
-def parse_fileset(xml_root):
-    """Парсинг Fileset XML с красивым форматированием"""
-    result = ["=== Fileset XML ==="]
-    namespace = {'ns': 'urn:schemas-agilent-com:Fileset'}
-    
-    # Основная информация о Fileset
-    fileset_info = {
-        "Identifier Algorithm": xml_root.get('IdentifierAlgorithm'),
-        "Identifier": xml_root.get('Identifier')
-    }
-    result.append("\nFileset Information:")
-    for key, value in fileset_info.items():
-        result.append(f"  {key}: {value if value else 'N/A'}")
-    
-    # Детальная информация о файлах
-    files = xml_root.findall('.//ns:File', namespace)
-    if files:
-        result.append("\nFiles:")
-        for i, file in enumerate(files, 1):
-            file_info = {
-                "Path": file.get('Path'),
-                "Identifier Algorithm": file.get('IdentifierAlgorithm'),
-                "Identifier": file.get('Identifier')
-            }
-            
-            # Свойства файла
-            properties = {}
-            for prop in file.findall('.//ns:Property', namespace):
-                properties[prop.get('Name')] = prop.get('Value')
-            
-            result.append(f"\nFile #{i}:")
-            for key, value in file_info.items():
-                result.append(f"  {key}: {value}")
-            
-            if properties:
-                result.append("  Properties:")
-                for prop_name, prop_value in properties.items():
-                    result.append(f"    {prop_name}: {prop_value}")
-    
-    # Полный XML для справки
-    result.append("\nFull XML Content:")
-    result.append(ET.tostring(xml_root, encoding='unicode', method='xml'))
-    
-    return "\n".join(result)
+METADATA_EXTENSIONS = {".xml", ".acaml", ".acmd", ".mfx", ".scml"}
+METADATA_FORMATS = {"both": (".json", ".txt"), "json": (".json",), "txt": (".txt",)}
+ACMD_INJECTION = {
+    "sample_name": "SampleName", "location": "Location", "operator": "RunOperator",
+    "run_datetime": "RunDateTime", "acquisition_method": "AcquisitionMethod",
+    "injection_source": "InjectionSource", "injection_volume": "InjectionVolume",
+    "injection_volume_units": "InjectionVolumeUnits", "sequence_line": "SequenceLine",
+    "replicate": "Replicate", "barcode": "Barcode",
+}
+ACMD_SIGNAL = {
+    "trace_id": "TraceId", "channel_name": "ChannelName", "description": "Description",
+    "device_name": "DeviceName", "detector_type": "DetectorType", "units": "Units",
+    "record_count": "NumberOfRecords", "value_count": "NumberOfValues",
+    "time_start": "TimeStart", "time_end": "TimeEnd", "is_integrable": "IsIntegrable",
+    "encoding": "Encoding", "scale_factor": "ScaleFactor", "slope": "Slope",
+    "minimum": "Minimum", "maximum": "Maximum",
+}
+ACAML_INJECTION = {
+    "injection_id": "InjectionId", "sample_name": "SampleName",
+    "sample_description": "SampleDescription", "sample_type": "SampleType",
+    "acquisition_method": "AcqMethodName", "processing_method": "DaMethodName",
+    "run_datetime": "InjectionAcqDateTime", "injector_position": "InjectorPosition",
+    "vial_number": "VialNumber", "raw_data_filename": "RawDataFileName",
+    "sequence_name": "SequenceName",
+}
+ACAML_SIGNAL = {
+    "trace_id": "TraceID", "name": "Name", "channel_name": "ChannelName", "type": "Type",
+    "description": "Description", "detector_name": "DetectorName",
+}
+DEVICE = {
+    "name": "Name", "display_name": "DisplayName", "serial_number": "SerialNumber",
+    "part_number": "PartNumber", "manufacturer": "Manufacturer", "vendor": "Vendor",
+    "type": "Type", "technique": "Technique", "firmware_revision": "FirmwareRevision",
+}
+ACAML_MODULE = DEVICE | {
+    "serial_number": "SerialNo", "part_number": "PartNo",
+    "driver_version": "DriverVersion", "instance": "Instance",
+}
 
-def parse_acaml(xml_root):
-    """Parse ACAML XML with detailed formatting in English"""
-    result = ["=== ACAML XML ==="]
-    namespace = {'ns': 'urn:schemas-agilent-com:acaml21'}
-    
-    # 1. Basic Information
-    result.append("\n--- BASIC INFORMATION ---")
-    
-    # Checksum
-    checksum = xml_root.find('.//ns:Checksum', namespace)
-    if checksum is not None:
-        result.append("\n* Checksum:")
-        result.append(f"  Algorithm: {checksum.get('Algorithm')}")
-        result.append(f"  Value: {checksum.find('.//ns:Value', namespace).text}")
-    
-    # Migration History
-    migrations = xml_root.findall('.//ns:MigrationStep', namespace)
-    if migrations:
-        result.append("\n* Migration History:")
-        for i, migration in enumerate(migrations, 1):
-            result.append(f"\n  Migration #{i}:")
-            result.append(f"    From: {migration.find('.//ns:FromNamespace', namespace).text}")
-            result.append(f"    To: {migration.find('.//ns:ToNamespace', namespace).text}")
-            result.append(f"    Date: {migration.find('.//ns:Date', namespace).text}")
-            result.append(f"    Application: {migration.find('.//ns:Application', namespace).text}")
-    
-    # 2. Document Information
-    doc_info = xml_root.find('.//ns:DocInfo', namespace)
-    if doc_info is not None:
-        result.append("\n--- DOCUMENT INFORMATION ---")
-        result.append(f"\n* Document ID: {xml_root.find('.//ns:DocID', namespace).text}")
-        result.append(f"* Description: {doc_info.find('.//ns:Description', namespace).text}")
-        result.append(f"* Created by user: {doc_info.find('.//ns:CreatedByUser', namespace).text}")
-        
-        # Application information
-        app_info = doc_info.find('.//ns:AgilentApp', namespace)
-        if app_info is not None:
-            result.append("\n* Created by application:")
-            result.append(f"  Name: {app_info.find('.//ns:Name', namespace).text}")
-            result.append(f"  Version: {app_info.find('.//ns:Version', namespace).text}")
-        
-        result.append(f"* Creation date: {doc_info.find('.//ns:CreationDate', namespace).text}")
-        result.append(f"* Client: {doc_info.find('.//ns:ClientName', namespace).text}")
-        
-        # Custom Fields
-        custom_fields = doc_info.findall('.//ns:CustomField', namespace)
-        if custom_fields:
-            result.append("\n* Custom Fields:")
-            for field in custom_fields:
-                name = field.get('Name')
-                value = field.find('.//ns:Value', namespace).text if field.find('.//ns:Value', namespace) is not None else ""
-                result.append(f"  {name}: {value}")
-                
-                # Special handling for InjectionMetaDataItems
-                if name == "InjectionMetaDataItems":
-                    xml_content = field.find('.//ns:Xml', namespace)
-                    if xml_content is not None and xml_content.text:
-                        decoded = decode_xml_content(None, xml_content.text)
-                        result.append("  Decoded XML content:")
-                        result.append(decoded)
-    
-    # 3. Resources (Instruments)
-    resources = xml_root.find('.//ns:Resources', namespace)
-    if resources is not None:
-        result.append("\n--- RESOURCES ---")
-        
-        # Instruments
-        instruments = resources.findall('.//ns:Instrument', namespace)
-        if instruments:
-            result.append("\n* Instruments:")
-            for instrument in instruments:
-                result.append(f"\n  Instrument: {instrument.find('.//ns:Name', namespace).text}")
-                result.append(f"    ID: {instrument.get('id')}")
-                result.append(f"    Technique: {instrument.find('.//ns:Technique', namespace).text}")
-                
-                # Modules
-                modules = instrument.findall('.//ns:Module', namespace)
-                if modules:
-                    result.append("\n    Modules:")
-                    for module in modules:
-                        result.append(f"\n      - Name: {module.find('.//ns:Name', namespace).text}")
-                        result.append(f"        Type: {module.find('.//ns:Type', namespace).text}")
-                        result.append(f"        Manufacturer: {module.find('.//ns:Manufacturer', namespace).text}")
-                        result.append(f"        Part No: {module.find('.//ns:PartNo', namespace).text}")
-                        result.append(f"        Serial No: {module.find('.//ns:SerialNo', namespace).text}")
-                        result.append(f"        Firmware Revision: {module.find('.//ns:FirmwareRevision', namespace).text}")
-                        result.append(f"        Connection Info: {module.find('.//ns:ConnectionInfo', namespace).text}")
-                        result.append(f"        Instance: {module.find('.//ns:Instance', namespace).text}")
-    
-    # 4. Injections
-    injections = xml_root.findall('.//ns:InjectionMetaData', namespace)
-    if injections:
-        result.append("\n--- INJECTION INFORMATION ---")
-        for i, injection in enumerate(injections, 1):
-            result.append(f"\n* Injection #{i}:")
-            result.append(f"  HPLC Method: {injection.get('AcqMethodName')}")
-            result.append(f"  Sample Name: {injection.get('SampleName')}")
-            result.append(f"  Sample Description: {injection.get('SampleDescription')}")
-            result.append(f"  Injector Position: {injection.get('InjectorPosition')}")
-            result.append(f"  Vial Number: {injection.get('VialNumber')}")
-            result.append(f"  Date/Time: {injection.get('InjectionAcqDateTime')}")
-            result.append(f"  Data File: {injection.get('RawDataFileName')}")
-            
-            # Include all injection metadata
-            for attr, value in injection.items():
-                if attr not in ['AcqMethodName', 'SampleName', 'SampleDescription', 
-                               'InjectorPosition', 'VialNumber', 'InjectionAcqDateTime', 
-                               'RawDataFileName']:
-                    result.append(f"  {attr}: {value}")
-            
-            # Include child elements
-            for child in injection:
-                if child.tag not in ['{urn:schemas-agilent-com:acaml21}Dil', 
-                                   '{urn:schemas-agilent-com:acaml21}LimsIds']:
-                    result.append(f"  {child.tag.split('}')[-1]}: {child.text}")
-    
-    # 5. Signals
-    signals = xml_root.findall('.//ns:Signal', namespace)
-    if signals:
-        result.append("\n--- SIGNALS ---")
-        result.append(f"Total signals: {len(signals)}")
-        
-        # Group by signal type
-        signal_types = {}
-        for signal in signals:
-            sig_type = signal.find('.//ns:Type', namespace).text
-            if sig_type not in signal_types:
-                signal_types[sig_type] = []
-            signal_types[sig_type].append(signal)
-        
-        for sig_type, sig_list in signal_types.items():
-            result.append(f"\n* Signal Type: {sig_type} ({len(sig_list)} signals)")
-            for signal in sig_list:
-                result.append(f"\n  - Name: {signal.find('.//ns:Name', namespace).text}")
-                result.append(f"    Description: {signal.find('.//ns:Description', namespace).text}")
-                result.append(f"    Trace ID: {signal.find('.//ns:TraceID', namespace).text}")
-                result.append(f"    Detector: {signal.find('.//ns:DetectorName', namespace).text}")
-                result.append(f"    Channel: {signal.find('.//ns:ChannelName', namespace).text}")
-                
-                # Binary data references
-                binary_data = signal.findall('.//ns:DataItem', namespace)
-                if binary_data:
-                    result.append("\n    Data References:")
-                    for data in binary_data:
-                        result.append(f"      Name: {data.find('.//ns:Name', namespace).text}")
-                        result.append(f"      Path: {data.find('.//ns:Path', namespace).text}")
-    
-    # 6. Full XML content
-    result.append("\n--- FULL XML CONTENT ---")
-    full_xml = ET.tostring(xml_root, encoding='unicode', method='xml')
-    result.append(full_xml)
-    
-    return "\n".join(result)
 
-def parse_sample_container(xml_root):
-    """Парсинг SampleContainerInfo XML"""
-    result = ["=== SampleContainerInfo XML ==="]
-    
-    # Информация об устройстве
-    device_info = xml_root.find('.//ContainerDeviceInfo')
-    if device_info is not None:
-        result.append("\nDevice Info:")
-        result.append(f"Module ID: {device_info.get('ModuleId')}")
-        result.append(f"Serial: {device_info.find('.//SerialNumber').text}")
-        result.append(f"Part: {device_info.find('.//PartNumber').text}")
-        
-        # Декодированное содержимое
-        container_device = device_info.find('.//SampleContainerDevice')
-        if container_device is not None:
-            decoded = decode_xml_content(
-                container_device.get('ContentType'),
-                container_device.find('.//XmlContent').text)
-            result.append("\nDecoded Device Content:")
-            result.append(decoded[:1000] + ("..." if len(decoded) > 1000 else ""))
-    
-    # Полный XML
-    result.append("\nFull XML Content:")
-    result.append(ET.tostring(xml_root, encoding='unicode', method='xml'))
-    
-    return "\n".join(result)
+def local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
 
-def parse_content_types(xml_root):
-    """Парсинг Content Types XML с красивым форматированием"""
-    result = ["=== Content Types XML ==="]
-    namespace = {'ns': 'http://schemas.openxmlformats.org/package/2006/content-types'}
-    
-    # Форматированная таблица
-    defaults = xml_root.findall('.//ns:Default', namespace)
-    if defaults:
-        result.append("\nContent Type Mappings:")
-        result.append("+------------+--------------------------------------------------------------+")
-        result.append("| Extension  | Content Type                                                 |")
-        result.append("+------------+--------------------------------------------------------------+")
-        
-        for default in defaults:
-            ext = default.get('Extension')
-            ct = default.get('ContentType')
-            result.append(f"| {ext.ljust(10)} | {ct.ljust(60)} |")
-        
-        result.append("+------------+--------------------------------------------------------------+")
-    
-    # Полный XML
-    result.append("\nFull XML Content:")
-    result.append(ET.tostring(xml_root, encoding='unicode', method='xml'))
-    
-    return "\n".join(result)
 
-def parse_acmd(xml_root):
-    """Parse ACMD XML with detailed formatting and no truncation"""
-    result = ["=== ACMD XML ==="]
-    namespace = {'ns': 'urn:schemas-agilent-com:acmd20'}
-    
-    # 1. Injection Information
-    injection = xml_root.find('.//ns:InjectionInfo', namespace)
-    if injection is not None:
-        result.append("\n--- INJECTION INFORMATION ---")
-        result.append("\n* Sample Details:")
-        result.append(f"  - Name: {injection.find('.//ns:SampleName', namespace).text}")
-        result.append(f"  - Location: {injection.find('.//ns:Location', namespace).text}")
-        result.append(f"  - Operator: {injection.find('.//ns:RunOperator', namespace).text}")
-        result.append(f"  - Run Time: {injection.find('.//ns:RunDateTime', namespace).text}")
-        
-        result.append("\n* Injection Parameters:")
-        result.append(f"  - Volume: {injection.find('.//ns:InjectionVolume', namespace).text} "
-                     f"{injection.find('.//ns:InjectionVolumeUnits', namespace).text}")
-        result.append(f"  - Sequence Line: {injection.find('.//ns:SequenceLine', namespace).text}")
-        result.append(f"  - Replicate: {injection.find('.//ns:Replicate', namespace).text}")
-        result.append(f"  - Source: {injection.find('.//ns:InjectionSource', namespace).text}")
-        
-        method = injection.find('.//ns:AcquisitionMethod', namespace)
-        if method is not None:
-            result.append("\n* Method:")
-            result.append(f"  {method.text}")
-        
-        barcode = injection.find('.//ns:Barcode', namespace)
-        if barcode is not None and barcode.text:
-            result.append("\n* Barcode:")
-            result.append(f"  {barcode.text}")
+def children(node: ET.Element, name: str):
+    return (child for child in node if local_name(child.tag) == name)
 
-    # 2. Signal Analysis - Show ALL signals without truncation
-    signals = xml_root.findall('.//ns:Signal', namespace)
-    if signals:
-        result.append("\n--- SIGNAL ANALYSIS ---")
-        result.append(f"Total signals detected: {len(signals)}")
-        
-        # Group by device type
-        devices = {}
-        for signal in signals:
-            device = signal.find('.//ns:DeviceName', namespace).text
-            if device not in devices:
-                devices[device] = []
-            devices[device].append(signal)
-        
-        for device, sig_list in devices.items():
-            result.append(f"\n* Device: {device} ({len(sig_list)} signals)")
-            
-            for sig in sig_list:
-                result.append("\n  - Channel: " + (sig.find('.//ns:ChannelName', namespace).text or "N/A"))
-                result.append(f"    Description: {sig.find('.//ns:Description', namespace).text}")
-                result.append(f"    Type: {sig.find('.//ns:Encoding', namespace).text.split('/')[-1]}")
-                result.append(f"    Units: {sig.find('.//ns:Units', namespace).text}")
-                result.append(f"    Data Points: {sig.find('.//ns:NumberOfValues', namespace).text}")
-                result.append(f"    Time Range: {sig.find('.//ns:TimeStart', namespace).text}-"
-                            f"{sig.find('.//ns:TimeEnd', namespace).text}")
-                result.append(f"    Value Range: {sig.find('.//ns:Minimum', namespace).text}-"
-                            f"{sig.find('.//ns:Maximum', namespace).text}")
-                result.append(f"    Trace ID: {sig.find('.//ns:TraceId', namespace).text}")
-                
-                # Additional signal properties
-                result.append(f"    Device Number: {sig.find('.//ns:DeviceNumber', namespace).text}")
-                result.append(f"    Slope: {sig.find('.//ns:Slope', namespace).text}")
-                result.append(f"    Scale Factor: {sig.find('.//ns:ScaleFactor', namespace).text}")
-                result.append(f"    Detector Type: {sig.find('.//ns:DetectorType', namespace).text}")
-                
-                # Highlight integrable signals
-                if sig.find('.//ns:IsIntegrable', namespace).text.lower() == 'true':
-                    result.append("    NOTE: This signal is integrable")
-    
-    # 3. External References
-    ext_refs = xml_root.findall('.//ns:ExternalElementPaths', namespace)
-    if any(ref.text for ref in ext_refs):
-        result.append("\n--- EXTERNAL REFERENCES ---")
-        result.append("Linked data files:")
-        for ref in (r.text for r in ext_refs if r.text):
-            result.append(f"  - {ref}")
 
-    # 4. Full XML (uncompressed)
-    result.append("\n--- FULL XML CONTENT ---")
-    full_xml = ET.tostring(xml_root, encoding='unicode', method='xml')
-    result.append(full_xml)
-    
-    return "\n".join(result)
+def descendants(node: ET.Element, name: str):
+    return (child for child in node.iter() if local_name(child.tag) == name)
 
-def parse_xml(file_path):
+
+def text_of(node: ET.Element | None) -> str | None:
+    if node is None or node.text is None:
+        return None
+    return node.text.strip() or None
+
+
+def fields(node: ET.Element, names: dict[str, str]) -> dict:
+    by_tag = {local_name(child.tag): text_of(child) for child in node}
+    return {key: by_tag[tag] for key, tag in names.items() if by_tag.get(tag) is not None}
+
+
+def attributes(node: ET.Element, names: dict[str, str]) -> dict:
+    return {key: node.get(tag) for key, tag in names.items() if tag in node.attrib}
+
+
+def numbers(record: dict, *, integers=(), decimals=()) -> None:
+    for key in integers:
+        if key in record:
+            try:
+                record[key] = int(record[key])
+            except ValueError:
+                continue
+    for key in decimals:
+        if key in record:
+            try:
+                value = float(record[key])
+            except ValueError:
+                continue
+            if math.isfinite(value):
+                record[key] = value
+
+
+def extract_acmd(root: ET.Element, members: dict | None) -> dict:
+    injections = []
+    for node in descendants(root, "InjectionInfo"):
+        injection = fields(node, ACMD_INJECTION)
+        numbers(injection, integers=("sequence_line", "replicate"), decimals=("injection_volume",))
+        signals = []
+        for element in descendants(node, "Signal"):
+            signal = fields(element, ACMD_SIGNAL)
+            numbers(
+                signal, integers=("record_count", "value_count"),
+                decimals=("time_start", "time_end", "scale_factor", "slope", "minimum", "maximum"),
+            )
+            flag = signal.get("is_integrable", "").casefold()
+            if flag in {"true", "false", "1", "0"}:
+                signal["is_integrable"] = flag in {"true", "1"}
+            paths = [text for container in children(element, "ExternalElementPaths")
+                     for child in container.iter() if (text := text_of(child))]
+            if paths:
+                signal["data_paths"] = paths
+            trace_id = signal.get("trace_id", "").strip("{}").casefold()
+            if members and trace_id in members:
+                signal["archive_members"] = members[trace_id]
+            signals.append(signal)
+        injection["signals"] = signals
+        injections.append(injection)
+    return {"injections": injections}
+
+
+def extract_acaml(root: ET.Element) -> dict:
+    data = {"injections": [], "signals": [], "instruments": []}
+    document = next(descendants(root, "Doc"), None)
+    if document is not None:
+        info = fields(document, {"id": "DocID"})
+        doc_info = next(children(document, "DocInfo"), None)
+        if doc_info is not None:
+            info.update(fields(doc_info, {
+                "description": "Description", "created_by": "CreatedByUser",
+                "created_at": "CreationDate", "client_name": "ClientName",
+            }))
+            app = next(children(doc_info, "AgilentApp"), None)
+            if app is not None:
+                info["application"] = fields(app, {"name": "Name", "version": "Version"})
+        data["document"] = info
+
+    for element in descendants(root, "InjectionMetaData"):
+        injection = attributes(element, ACAML_INJECTION)
+        injection.update(fields(element, {
+            "replicate": "ReplicateNumber", "sample_amount": "SampleAmount",
+            "sample_order": "SampleOrderNumber",
+        }))
+        numbers(injection, integers=("replicate", "sample_order"), decimals=("sample_amount",))
+        data["injections"].append(injection)
+
+    for element in descendants(root, "Signal"):
+        signal = attributes(element, {"id": "id"})
+        signal.update(fields(element, ACAML_SIGNAL))
+        paths = [path for item in descendants(element, "DataItem")
+                 for node in descendants(item, "Path") if (path := text_of(node))]
+        if paths:
+            signal["data_paths"] = paths
+        data["signals"].append(signal)
+
+    for element in descendants(root, "Instrument"):
+        instrument = {"modules": []}
+        instrument.update(attributes(element, {"id": "id"}))
+        instrument.update(fields(element, DEVICE))
+        for module in children(element, "Module"):
+            instrument["modules"].append(
+                attributes(module, {"id": "id"}) | fields(module, ACAML_MODULE)
+            )
+        data["instruments"].append(instrument)
+    return data
+
+
+def extract_fileset(root: ET.Element) -> dict:
+    info = {"identifier": "Identifier", "identifier_algorithm": "IdentifierAlgorithm"}
+    data = attributes(root, info)
+    data["files"] = [
+        attributes(node, {"path": "Path"} | info) | {
+            "properties": [
+                attributes(prop, {"name": "Name", "value": "Value"})
+                for prop in descendants(node, "Property")
+            ]
+        }
+        for node in descendants(root, "File")
+    ]
+    return data
+
+
+def xml_tree(node: ET.Element) -> dict:
+    result = {"tag": node.tag}
+    if node.attrib:
+        result["attributes"] = dict(node.attrib)
+    if (text := text_of(node)) is not None:
+        result["text"] = text
+    if len(node):
+        result["children"] = [xml_tree(child) for child in node]
+    if node.tail and node.tail.strip():
+        result["tail"] = node.tail.strip()
+    return result
+
+
+def read_xml(raw: bytes) -> ET.Element:
     try:
-        with open(file_path, 'rb') as f:
-            xml_str = clean_invalid_xml_chars(f.read().decode('utf-8', errors='ignore'))
-        
-        tree = ET.parse(io.StringIO(xml_str))
-        root = tree.getroot()
-        
-        if root.tag.endswith('Fileset') or 'urn:schemas-agilent-com:Fileset' in root.tag:
-            return parse_fileset(root)
-        elif root.tag.endswith('ACAML') or 'urn:schemas-agilent-com:acaml21' in root.tag:
-            return parse_acaml(root)
-        elif root.tag == 'SampleContainerInfo':
-            return parse_sample_container(root)
-        elif root.tag.endswith('Types') or 'http://schemas.openxmlformats.org/package/2006/content-types' in root.tag:
-            return parse_content_types(root)
-        elif root.tag.endswith('ACMD') or 'urn:schemas-agilent-com:acmd20' in root.tag:
-            return parse_acmd(root)
-        else:
-            return f"Unknown XML type: {root.tag}\n\nFull Content:\n{xml_str}"
-    
-    except Exception as e:
-        return f"Error processing file: {str(e)}\n\nFile content:\n{open(file_path, 'r', errors='ignore').read()}"
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        # Some older UTF-8 exports contain stray control bytes.
+        original = raw.decode("utf-8-sig")
+        cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", original)
+        if cleaned == original:
+            raise
+        return ET.fromstring(cleaned)
 
-def save_to_txt(content, output_path):
-    """Сохраняет результат в текстовый файл"""
-    with open(output_path, 'w', encoding='utf-8') as f:
-        f.write(content)
-    print(f"Результат сохранён в: {output_path}")
-    
 
-def process_test_files():
-    test_folder = "./Test_xml"
-    if not os.path.exists(test_folder):
-        print(f"Test folder not found: {test_folder}")
-        return
-    
-    # Создаем папку для результатов, если её нет
-    output_folder = os.path.join(test_folder, "results")
-    os.makedirs(output_folder, exist_ok=True)
-    
-    # Получаем список XML файлов в тестовой папке
-    xml_files = [f for f in os.listdir(test_folder) if f.lower().endswith('.xml')]
-    
-    if not xml_files:
-        print(f"No XML files found in {test_folder}")
-        return
-    
-    print(f"Found {len(xml_files)} XML files to process:")
-    
-    for xml_file in xml_files:
-        xml_path = os.path.join(test_folder, xml_file)
-        print(f"\nProcessing: {xml_file}")
-        
-        try:
-            # Парсим XML
-            parsed = parse_xml(xml_path)
-            
-            # Сохраняем результат
-            output_file = os.path.join(output_folder, 
-                                     f"{os.path.splitext(xml_file)[0]}_"
-                                     f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
-            
-            save_to_txt(parsed, output_file)
-            print(f"Successfully processed. Results saved to: {os.path.basename(output_file)}")
-        
-        except Exception as e:
-            print(f"Error processing {xml_file}: {str(e)}")
+def read_metadata(source: BinaryIO, *, members: dict | None = None) -> dict:
+    root = read_xml(source.read())
+    tag = local_name(root.tag)
+    namespace = root.tag[1:].split("}", 1)[0] if root.tag.startswith("{") else None
+    warnings = []
+    if tag == "ACMD":
+        kind, data = "acmd", extract_acmd(root, members)
+    elif tag == "ACAML":
+        kind, data = "acaml", extract_acaml(root)
+    elif tag == "Fileset":
+        kind, data = "mfx", extract_fileset(root)
+    elif tag == "SampleContainerInfo":
+        kind = "scml"
+        data = fields(root, {"active_container": "ActiveSampleContainer",
+                             "active_location": "ActiveSampleLocation"})
+        device = next(children(root, "ContainerDeviceInfo"), None)
+        if device is not None:
+            data["device"] = attributes(device, {"module_id": "ModuleId"}) | fields(device, DEVICE)
+        decoded, warnings = expand_scml(root)
+        data["embedded_documents"] = [
+            label | {"content": xml_tree(document)} for label, document in decoded
+        ]
+    elif tag == "Types":
+        kind = "content_types"
+        data = {
+            "defaults": [attributes(node, {"extension": "Extension", "content_type": "ContentType"})
+                         for node in children(root, "Default")],
+            "overrides": [attributes(node, {"part": "PartName", "content_type": "ContentType"})
+                          for node in children(root, "Override")],
+        }
+    elif tag == "Relationships":
+        kind = "relationships"
+        data = {"relationships": [
+            attributes(node, {"id": "Id", "type": "Type", "target": "Target", "mode": "TargetMode"})
+            for node in children(root, "Relationship")
+        ]}
+    else:
+        kind, data = "xml", {}
+    return {
+        "schema_version": 1, "format": kind, "root": tag, "namespace": namespace,
+        "data": data, "warnings": warnings, "xml": xml_tree(root),
+    }
 
-if __name__ == "__main__":
-    # Запускаем обработку тестовых файлов вместо ввода пути вручную
-    process_test_files()
+
+def metadata_filenames(filename: str, mode: str) -> tuple[str, ...]:
+    path = Path(filename)
+    suffix = path.suffix.lower()
+    stem = path.stem if suffix == ".xml" else f"{path.stem}_{suffix[1:]}"
+    return tuple(stem + extension for extension in METADATA_FORMATS[mode])
+
+
+def report_lines(value, indent=""):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            label = key.replace("_", " ")
+            if isinstance(item, (dict, list)):
+                yield f"{indent}{label}"
+                yield from report_lines(item, indent + "  ")
+            else:
+                yield f"{indent}{label} = {item}"
+    elif isinstance(value, list):
+        for index, item in enumerate(value, start=1):
+            if isinstance(item, (dict, list)):
+                yield f"{indent}[{index}]"
+                yield from report_lines(item, indent + "  ")
+            else:
+                yield f"{indent}- {item}"
+
+
+def format_report(report: dict) -> str:
+    title = {
+        "mfx": "Fileset", "scml": "SampleContainerInfo", "content_types": "Content Types",
+        "relationships": "Relationships", "xml": report["root"],
+    }.get(report["format"], report["format"].upper())
+    lines = [f"=== {title} XML ===", ""]
+    lines.extend(report_lines(report["data"] or report["xml"]))
+    for warning in report["warnings"]:
+        lines.append(f"Warning: {warning}")
+    return "\n".join(lines) + "\n"
+
+
+def write_metadata(
+    source: BinaryIO, targets: tuple[Path, ...], mode: str, *, members: dict | None = None
+) -> None:
+    report = read_metadata(source, members=members)
+    for target, extension in zip(targets, METADATA_FORMATS[mode], strict=True):
+        with target.open("w", encoding="utf-8", newline="\n") as output:
+            if extension == ".json":
+                json.dump(report, output, ensure_ascii=False, allow_nan=False, indent=2)
+                output.write("\n")
+            else:
+                output.write(format_report(report))
+
+
+def parse_xml(file_path: Path | str) -> str:
+    with open(file_path, "rb") as source:
+        return format_report(read_metadata(source))
+
+
+def save_to_txt(content: str, output_path: Path | str) -> None:
+    Path(output_path).write_text(content, encoding="utf-8")

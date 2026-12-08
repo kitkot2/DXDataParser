@@ -1,62 +1,53 @@
+"""Decode the XML blocks embedded in Agilent SCML documents."""
+
 import base64
 import gzip
-import io
 import xml.etree.ElementTree as ET
-import os
+from pathlib import Path
+
 
 def decode_and_expand(xml_content_base64: str) -> str:
-    """
-    Decodes from Base64, decompresses GZip and returns decoded XML as string.
-    """
-    # decode Base64
-    compressed = base64.b64decode(xml_content_base64)
-    # decompress GZip
-    with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as gz:
-        decompressed = gz.read()
-    return decompressed.decode('utf-8')
+    payload = base64.b64decode("".join(xml_content_base64.split()), validate=True)
+    return gzip.decompress(payload).decode("utf-8-sig")
 
-def scml_to_xml(input_scml_path: str, output_xml_path: str = None):
-    """
-    Reads SCML (XML with encoded blocks), decodes all <XmlContent>,
-    and saves the result as a regular XML file.
-    
-    Args:
-        input_scml_path: Path to input SCML file
-        output_xml_path: Optional output path. If None, will create name with '_scml.xml' suffix
-    """
-    # Set default output path if not provided
-    if output_xml_path is None:
-        base_name = os.path.splitext(input_scml_path)[0]
-        output_xml_path = f"{base_name}_scml.xml"
 
-    # Parse the input file
-    try:
-        tree = ET.parse(input_scml_path)
-        root = tree.getroot()
+def expand_scml(root: ET.Element):
+    documents = []
+    warnings = []
+    for parent in list(root.iter()):
+        for block in parent:
+            if block.tag.rsplit("}", 1)[-1] != "XmlContent" or len(block):
+                continue
+            payload = (block.text or "").strip()
+            if not payload:
+                continue
 
-        # Find all XmlContent elements
-        for elem in root.iter('XmlContent'):
-            # Get raw Base64 data
-            raw_b64 = elem.text.strip()
-            # Decode and decompress
-            decoded_xml = decode_and_expand(raw_b64)
-            # Replace the content
-            elem.clear()
-            elem.text = decoded_xml
+            label = {key.lower(): parent.get(key) for key in ("Id", "Name") if key in parent.attrib}
+            label["container"] = parent.tag.rsplit("}", 1)[-1]
+            content_type = parent.get("ContentType")
+            try:
+                if payload.startswith("<"):
+                    decoded = ET.fromstring(payload)
+                elif content_type in (None, "GZipCompressedBase64Xml"):
+                    decoded = ET.fromstring(decode_and_expand(payload))
+                else:
+                    raise ValueError(f"unsupported content type {content_type!r}")
+            except (ValueError, EOFError, OSError, ET.ParseError) as error:
+                warnings.append(f"{label.get('name', label['container'])}: {error}")
+                continue
 
-        # Save the new file
-        tree.write(output_xml_path, encoding='utf-8', xml_declaration=True)
-        print(f"Successfully converted: {input_scml_path} -> {output_xml_path}")
-        return output_xml_path
+            documents.append((label, decoded))
+            block.text = None
+            block.append(decoded)
+    return documents, warnings
 
-    except Exception as e:
-        print(f"Error processing {input_scml_path}: {str(e)}")
-        raise
 
-if __name__ == '__main__':
-    # Example usage
-    input_file = 'Sampler_1_DEAEQ99892_2.scml'
-    output_file = 'Sampler_1_DEAEQ99892_2_scml.xml'  # Note the '_scml.xml' suffix
-    
-    scml_to_xml(input_file, output_file)
-    print('Conversion complete')
+def scml_to_xml(input_scml_path: str, output_xml_path: str | None = None) -> str:
+    source = Path(input_scml_path)
+    output = Path(output_xml_path) if output_xml_path else source.with_name(f"{source.stem}_scml.xml")
+    tree = ET.parse(source)
+    _, warnings = expand_scml(tree.getroot())
+    if warnings:
+        raise ValueError("; ".join(warnings))
+    tree.write(output, encoding="utf-8", xml_declaration=True)
+    return str(output)

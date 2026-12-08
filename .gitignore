@@ -78,3 +78,10 @@ Thumbs.db
 *.sqlite
 *.tmp
 *.bak
+
+# Local lab inputs, generated outputs and conversion staging directories
+/Data_to_parse/*
+!/Data_to_parse/Guide.txt
+/Output/*
+!/Output/Guide.txt
+.dxdata-*/
